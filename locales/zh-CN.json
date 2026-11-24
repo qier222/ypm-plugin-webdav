@@ -1,0 +1,22 @@
+{
+  "Album not found": "专辑不存在",
+  "Artist not found": "艺人不存在",
+  "Artists": "艺人",
+  "Can't reach the server": "连不上服务器",
+  "Fill in the WebDAV address in the plugin's settings": "请在插件设置里填写 WebDAV 地址",
+  "Folder not found": "找不到文件夹",
+  "Folders": "文件夹",
+  "Songs": "歌曲",
+  "That address doesn't answer as a WebDAV server. For OpenList or AList, add /dav after the address": "这个地址不是 WebDAV 服务器。OpenList / AList 请在地址后面加上 /dav",
+  "The WebDAV address isn't a valid address": "WebDAV 地址格式不对",
+  "The file is no longer on the server": "服务器上已经没有这个文件了",
+  "The server sends these files to another site, so their tags can't be read. In OpenList, set the storage's WebDAV policy to \"Native proxy\", then press Test Connection again.": "服务器把这些文件跳转到了别的网站，读不到标签。在 OpenList 里把对应存储的「WebDAV 策略」改成「本地代理」（Native proxy），再点一次「测试连接」。",
+  "This account isn't allowed to read that folder over WebDAV": "这个账号没有通过 WebDAV 读取这个文件夹的权限",
+  "Wrong user name or password": "用户名或密码不对",
+  "{0} songs are named after their files": "{0} 首歌只能按文件名显示",
+  "{0} songs": "{0} 首",
+  "Scanning the library again in the background.": "已在后台重新扫描曲库。",
+  "Too many failed sign-ins: the server is refusing this computer for a while. Check the user name and password, then try again in 5 minutes": "登录失败次数太多，服务器暂时拒绝了这台电脑。请检查用户名和密码，5 分钟后再试",
+  "Connected. This folder has {0} folders and {1} songs": "连接成功，这个文件夹里有 {0} 个文件夹、{1} 首歌",
+  "The WebDAV address points to a folder that doesn't exist": "WebDAV 地址指向的文件夹不存在"
+}

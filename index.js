@@ -1,0 +1,567 @@
+// WebDAV for YesPlayMusic: plays the music on any WebDAV server (a NAS,
+// Nextcloud, rclone, OpenList / AList through /dav…) like a local library.
+//
+// The plugin walks the folders, reads each audio file's tags with ranged
+// requests (only the tag, never the whole file), and keeps an index in its
+// data folder. Later scans only read files that changed. Covers (folder images
+// or the ones inside the tags) are saved into the data folder too, so images
+// never need the password.
+//
+// Files a server only hands out as a redirect to another host (OpenList's
+// "302 redirect" WebDAV policy for cloud drives) can still be played, but the
+// plugin may not read them, so they are named after their path.
+
+import { config, list, locate, readFile, Reader, Redirected } from "./dav.js";
+import { readTags, decodeText } from "./tags.js";
+
+const t = (s) => host.t(s);
+const fmt = (s, ...a) => a.reduce((x, v, i) => x.replace(`{${i}}`, v), t(s));
+
+import { audioTypes, coverNames, coverExts, skipDirs, fold, extOf, dirOf, baseOf, stem, albumDir, fromFilename } from "./util.js";
+
+// ── The index ──
+//
+// Saved as files/index.json:
+//   { sig, scanned, files: { path: Entry }, covers: { key: { m, url } } }
+// Entry: { s: size, m: modified, t: title, a: [artists], al: album, aa: album
+//          artist, y: year, d: disc, n: number, ms: duration, l: has .lrc,
+//          tr: has .trans.lrc, r: tags read (1) / redirected (2) / failed (3),
+//          pic: cover key or "" }
+
+const version = 1;
+let idx = null; // the saved index
+let view = null; // lookups built from it
+let scan = null; // the running scan: { promise, listed, done, total, error }
+let lastScanError = "";
+let lastScanCode = "";
+
+function signature(c) {
+  return `${version}|${c.base}|${c.user}`;
+}
+
+function load(c) {
+  const sig = signature(c);
+  if (idx && idx.sig === sig) return idx;
+  idx = null;
+  view = null;
+  try {
+    const text = host.files.readText("index.json");
+    const j = text ? JSON.parse(text) : null;
+    if (j && j.sig === sig) idx = j;
+    // Another server (or user) before: its covers are of no use.
+    else if (j?.covers) for (const c of Object.values(j.covers)) if (c.file) host.files.remove(c.file);
+  } catch {}
+  if (!idx) idx = { sig, scanned: 0, files: {}, covers: {} };
+  return idx;
+}
+
+function save(ix = idx) {
+  if (ix !== idx) return; // the settings changed meanwhile
+  view = null;
+  try {
+    host.files.write("index.json", JSON.stringify(idx));
+  } catch (e) {
+    console.warn(`saving the index: ${e.message || e}`);
+  }
+}
+
+// ── Lookups ──
+
+const albumId = (aa, al) => `al:${fold(aa)}\u0001${fold(al)}`;
+const artistId = (name) => `ar:${fold(name)}`;
+
+function build() {
+  if (view) return view;
+  const files = idx.files;
+  const paths = Object.keys(files).sort();
+  // Album artist for albums without one: the most common first artist among
+  // the songs of the same album in the same folder (soundtracks, compilations).
+  const groups = new Map();
+  for (const p of paths) {
+    const e = files[p];
+    if (!e.al || e.aa) continue;
+    const k = `${albumDir(p)}\u0001${fold(e.al)}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(p);
+  }
+  const albumArtist = new Map();
+  for (const ps of groups.values()) {
+    const counts = new Map();
+    for (const p of ps) {
+      const a = files[p].a?.[0];
+      if (a) counts.set(a, (counts.get(a) || 0) + 1);
+    }
+    let top = "", n = 0;
+    for (const [a, c] of counts) if (c > n) [top, n] = [a, c];
+    for (const p of ps) albumArtist.set(p, top);
+  }
+
+  const byPath = new Map(), byAlbum = new Map(), byArtist = new Map(), artistNames = new Map(), albumCover = new Map();
+  const tracks = [];
+  for (const p of paths) {
+    const e = files[p];
+    const aa = e.aa || albumArtist.get(p) || "";
+    const aid = e.al ? albumId(aa, e.al) : "";
+    const cover = coverOf(p, e);
+    if (aid && cover && !albumCover.has(aid)) albumCover.set(aid, cover);
+    const x = { path: p, e, aa, aid };
+    byPath.set(p, x);
+    tracks.push(x);
+    if (aid) {
+      if (!byAlbum.has(aid)) byAlbum.set(aid, []);
+      byAlbum.get(aid).push(x);
+    }
+    for (const a of e.a || []) {
+      const id = artistId(a);
+      if (!artistNames.has(id)) artistNames.set(id, a);
+      if (!byArtist.has(id)) byArtist.set(id, []);
+      byArtist.get(id).push(x);
+    }
+  }
+  for (const ts of byAlbum.values()) {
+    ts.sort((a, b) => (a.e.d || 0) - (b.e.d || 0) || (a.e.n || 0) - (b.e.n || 0) || (a.path < b.path ? -1 : 1));
+  }
+  const artists = [...artistNames].map(([id, name]) => ({ id, name })).sort((a, b) => (fold(a.name) < fold(b.name) ? -1 : 1));
+  view = { byPath, byAlbum, byArtist, artists, tracks, albumCover };
+  return view;
+}
+
+function coverOf(path, e) {
+  const folder = idx.covers[`dir:${dirOf(path)}`] || idx.covers[`dir:${albumDir(path)}`];
+  if (folder?.url) return folder.url;
+  return (e.pic && idx.covers[e.pic]?.url) || "";
+}
+
+function albumOf(x, v) {
+  if (!x.aid) return undefined;
+  const ts = v.byAlbum.get(x.aid) || [];
+  const added = ts.reduce((m, y) => (y.e.at > m ? y.e.at : m), "");
+  return {
+    id: x.aid,
+    name: x.e.al,
+    imageUrl: v.albumCover.get(x.aid) || "",
+    artists: x.aa ? [{ id: artistId(x.aa), name: x.aa }] : [],
+    released: x.e.y ? String(x.e.y) : "",
+    trackCount: ts.length,
+    added,
+  };
+}
+
+function trackOf(x, v) {
+  const e = x.e;
+  return {
+    id: x.path,
+    name: e.t || fromFilename(baseOf(x.path))[1],
+    artists: (e.a || []).map((name) => ({ id: artistId(name), name })),
+    album: albumOf(x, v) || { id: "", name: "", imageUrl: coverOf(x.path, e) },
+    duration: e.ms || 0,
+    added: e.at || "",
+  };
+}
+
+function albumsOf(xs, v) {
+  const seen = new Set(), out = [];
+  for (const x of xs) {
+    if (!x.aid || seen.has(x.aid)) continue;
+    seen.add(x.aid);
+    out.push(albumOf(x, v));
+  }
+  return out;
+}
+
+// ── Scanning ──
+
+function needsScan() {
+  if (scan && scan.ix === idx) return false;
+  return !idx.scanned || Date.now() - idx.scanned > 60 * 60e3 || !startedThisRun;
+}
+let startedThisRun = false;
+
+// `manual`: the user asked for it, so also retry files that were redirected
+// (they may have changed the server since).
+// A scan belongs to one index; when the settings change it stops by itself.
+function startScan(c, manual = false) {
+  if (scan && scan.ix === idx) return scan.promise;
+  startedThisRun = true;
+  const s = { ix: idx, listed: false, done: 0, total: 0, found: 0, manual };
+  scan = s;
+  s.promise = runScan(c, s)
+    .then(() => {
+      if (scan === s) lastScanError = lastScanCode = "";
+    })
+    .catch((e) => {
+      if (e === stale) return;
+      lastScanError = e.message || String(e);
+      lastScanCode = e.code || "";
+      console.warn(`scan failed: ${lastScanError}`);
+    })
+    .finally(() => {
+      if (scan === s) scan = null;
+    });
+  return s.promise;
+}
+
+const stale = new Error("stale scan");
+function alive(s) {
+  if (scan !== s || idx !== s.ix) throw stale;
+}
+
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) {
+        const item = items[i++];
+        await fn(item);
+      }
+    }),
+  );
+}
+
+async function runScan(c, s) {
+  const ix = s.ix;
+  // 1. Walk the folders.
+  const dirs = new Map(); // dir path → entries
+  const failed = []; // folders that couldn't be listed: keep what was there
+  const queue = ["/"];
+  const root = await list(c, "/");
+  dirs.set("/", root);
+  queue.length = 0;
+  for (const e of root) if (e.dir && !skipDirs.test(e.name)) queue.push(e.path);
+  while (queue.length) {
+    const batch = queue.splice(0, queue.length);
+    await pool(batch, 4, async (d) => {
+      alive(s);
+      try {
+        const items = await list(c, d);
+        dirs.set(d, items);
+        for (const e of items) if (e.dir && !skipDirs.test(e.name)) queue.push(e.path);
+        s.found += items.filter((e) => !e.dir && audioTypes[extOf(e.name)]).length;
+      } catch (e) {
+        if (e.code === "setup") throw e;
+        console.warn(`listing ${d}: ${e.message || e}`);
+        failed.push(d);
+      }
+    });
+  }
+
+  // 2. Merge with what was known: unchanged files keep their tags.
+  alive(s);
+  const old = ix.files;
+  const files = {};
+  const todo = [];
+  const covers = {}; // dir → image entry
+  for (const [d, items] of dirs) {
+    const names = new Set(items.filter((e) => !e.dir).map((e) => e.name.toLowerCase()));
+    for (const e of items) {
+      if (e.dir) continue;
+      const ext = extOf(e.name);
+      if (coverExts.includes(ext) && coverNames.includes(stem(e.name).toLowerCase())) {
+        const prev = covers[d];
+        // Prefer "cover", then "folder", … in the order of coverNames.
+        if (!prev || coverNames.indexOf(stem(e.name).toLowerCase()) < coverNames.indexOf(stem(prev.name).toLowerCase())) covers[d] = e;
+      }
+      if (!audioTypes[ext] || e.name.startsWith("._")) continue;
+      const base = stem(e.name).toLowerCase();
+      const was = old[e.path];
+      const lrc = names.has(`${base}.lrc`) ? 1 : 0, tr = names.has(`${base}.trans.lrc`) ? 1 : 0;
+      if (was && was.s === e.size && was.m === e.modified && was.r !== 3 && !(s.manual && was.r === 2)) {
+        files[e.path] = { ...was, l: lrc, tr };
+      } else {
+        const [artist, title] = fromFilename(e.name);
+        files[e.path] = { s: e.size, m: e.modified, t: title, a: artist ? [artist] : [], al: "", aa: "", y: 0, d: 0, n: 0, ms: 0, l: lrc, tr, r: 0, pic: "", at: isoDate(e.modified) };
+        todo.push(e.path);
+      }
+    }
+  }
+  for (const d of failed) {
+    for (const p in old) if (p.startsWith(`${d}/`) && !files[p]) files[p] = old[p];
+  }
+  ix.files = files;
+  s.listed = true;
+  s.total = todo.length;
+
+  // 3. Folder covers.
+  await pool(Object.entries(covers), 4, async ([d, img]) => {
+    alive(s);
+    const key = `dir:${d}`;
+    const prev = ix.covers[key];
+    if (prev && prev.m === img.modified && prev.url && host.files.url(prev.file)) return;
+    try {
+      const bytes = await readFile(c, img.path, 20 << 20);
+      const file = `covers/${host.crypto.md5(key)}.${extOf(img.name) === "jpeg" ? "jpg" : extOf(img.name)}`;
+      alive(s);
+      ix.covers[key] = { m: img.modified, file, url: host.files.write(file, bytes) };
+    } catch (e) {
+      if (e === stale) throw e;
+      if (!(e instanceof Redirected)) console.warn(`cover ${img.path}: ${e.message || e}`);
+    }
+  });
+  for (const key of Object.keys(ix.covers)) {
+    if (key.startsWith("dir:") && !covers[key.slice(4)] && !failed.some((d) => key.slice(4).startsWith(d))) {
+      removeCover(ix, key);
+    }
+  }
+  save(ix);
+
+  // 4. Tags of new and changed files.
+  let since = Date.now();
+  await pool(todo, 4, async (path) => {
+    alive(s);
+    const e = files[path];
+    try {
+      const r = new Reader(c, path, e.s);
+      const tags = await readTags(r, extOf(path));
+      if (tags.title) e.t = tags.title;
+      if (tags.artists?.length) e.a = tags.artists;
+      e.al = tags.album || "";
+      e.aa = tags.albumArtist || "";
+      e.y = tags.year || 0;
+      e.d = tags.disc || 0;
+      e.n = tags.number || 0;
+      e.ms = tags.duration || 0;
+      e.r = 1;
+      if (tags.picture && !ix.covers[`dir:${dirOf(path)}`] && !ix.covers[`dir:${albumDir(path)}`]) {
+        e.pic = await embeddedCover(ix, path, e, tags.picture, r);
+      }
+    } catch (err) {
+      if (err === stale) throw err;
+      if (err instanceof Redirected) e.r = 2;
+      else {
+        e.r = 3;
+        console.warn(`tags ${path}: ${err.message || err}`);
+      }
+      fromFolders(path, e);
+      if (err.code === "setup") throw err;
+    }
+    s.done++;
+    if (Date.now() - since > 15000) {
+      since = Date.now();
+      save(ix);
+    }
+  });
+
+  // Embedded covers nobody uses any more.
+  const used = new Set(Object.values(files).map((e) => e.pic).filter(Boolean));
+  alive(s);
+  for (const key of Object.keys(ix.covers)) if (key.startsWith("tag:") && !used.has(key)) removeCover(ix, key);
+  ix.scanned = Date.now();
+  save(ix);
+}
+
+// No tags: "Artist/Album/01 Title.mp3" gives the album, and the artist when
+// the file name doesn't have one.
+function fromFolders(path, e) {
+  const dir = albumDir(path);
+  if (dir === "/") return;
+  e.al = baseOf(dir);
+  const up = dirOf(dir);
+  if (!e.a.length && up !== "/") e.a = [baseOf(up)];
+}
+
+function removeCover(ix, key) {
+  const c = ix.covers[key];
+  if (c?.file) {
+    try {
+      host.files.remove(c.file);
+    } catch {}
+  }
+  delete ix.covers[key];
+}
+
+// One cover per album (folder + album name), saved from the first song that has one.
+// Songs of one album are read at the same time, so the others wait for it.
+const coverJobs = new Map();
+
+async function embeddedCover(ix, path, e, pic, r) {
+  const key = `tag:${albumDir(path)}\u0001${fold(e.al || path)}`;
+  if (ix.covers[key]?.url) return key;
+  if (coverJobs.has(key) && (await coverJobs.get(key))) return key;
+  const job = (async () => {
+    let bytes = pic.bytes;
+    if (!bytes) {
+      if (pic.length <= 0 || pic.length > 16 << 20) return false;
+      r.budget += pic.length;
+      bytes = await r.read(pic.offset, pic.length);
+    }
+    if (!bytes || bytes.length < 16) return false;
+    const ext = pic.mime === "image/png" ? "png" : pic.mime === "image/webp" ? "webp" : "jpg";
+    const file = `covers/${host.crypto.md5(key)}.${ext}`;
+    if (ix !== idx) return false;
+    ix.covers[key] = { file, url: host.files.write(file, bytes) };
+    return true;
+  })().catch((err) => {
+    console.warn(`cover in ${path}: ${err.message || err}`);
+    return false;
+  });
+  coverJobs.set(key, job);
+  try {
+    return (await job) ? key : "";
+  } finally {
+    if (coverJobs.get(key) === job) coverJobs.delete(key);
+  }
+}
+
+function isoDate(s) {
+  const d = new Date(s);
+  return isNaN(d) ? "" : d.toISOString();
+}
+
+// The index, starting a scan when it's due. The first time, wait a while for
+// the folders to be listed so there's something to show.
+async function ready() {
+  const c = config();
+  load(c);
+  if (needsScan()) startScan(c);
+  if (!idx.scanned && scan) {
+    const until = Date.now() + 20000;
+    while (scan && !scan.listed && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+    if (!scan && lastScanError && !Object.keys(idx.files).length) throw Object.assign(new Error(lastScanError), { code: lastScanCode });
+  }
+  return build();
+}
+
+// ── Account ──
+
+export async function account() {
+  if (!String(host.setting("server") || "").trim()) return null;
+  const c = config();
+  await list(c, "/", 0);
+  load(c);
+  if (needsScan()) startScan(c);
+  const host_ = new URL(c.base).host;
+  return { id: `${c.user}@${c.base}`, name: c.user || host_ };
+}
+
+// Settings → Test Connection, with the values not saved yet. Lists the
+// folder and counts what's in it, so a wrong folder is easy to spot.
+//
+// The plugin has no pages of its own, so this is also where a rescan starts:
+// when the tested values are the saved ones, scan again, retrying files that
+// were redirected before (the user may have just changed OpenList's policy).
+export async function testConnection({ settings = {} } = {}) {
+  const c = config(settings);
+  const items = await list(c, "/", 1);
+  const dirs = items.filter((e) => e.dir && !skipDirs.test(e.name)).length;
+  const songs = items.filter((e) => !e.dir && audioTypes[extOf(e.name)]).length;
+  const lines = [fmt("Connected. This folder has {0} folders and {1} songs", dirs, songs)];
+  let saved = null;
+  try {
+    saved = config();
+  } catch {}
+  if (saved && signature(saved) === signature(c) && saved.auth === c.auth) {
+    load(saved);
+    const redirected = Object.values(idx.files).filter((e) => e.r === 2).length;
+    if (redirected) {
+      lines.push(fmt("{0} songs are named after their files", redirected));
+      lines.push(t("The server sends these files to another site, so their tags can't be read. In OpenList, set the storage's WebDAV policy to \"Native proxy\", then press Test Connection again."));
+    }
+    if (!(scan && scan.ix === idx)) {
+      startScan(saved, true);
+      lines.push(t("Scanning the library again in the background."));
+    }
+  }
+  return { message: lines.join("\n") };
+}
+
+
+// ── Search and the library ──
+
+const pageSize = 50;
+
+export async function search({ query, kind = "tracks", offset = 0 }) {
+  const v = await ready();
+  const q = fold(query);
+  if (!q) return {};
+  const hit = (s) => fold(s).includes(q);
+  const page = (all) => ({ items: all.slice(offset, offset + pageSize), more: offset + pageSize < all.length });
+  if (kind === "tracks") {
+    const all = v.tracks.filter((x) => hit(x.e.t) || (x.e.a || []).some(hit) || hit(x.e.al) || hit(baseOf(x.path)));
+    const p = page(all);
+    return { tracks: p.items.map((x) => trackOf(x, v)), more: p.more };
+  }
+  if (kind === "albums") {
+    const p = page(albumsOf(v.tracks.filter((x) => x.aid && (hit(x.e.al) || hit(x.aa))), v));
+    return { albums: p.items, more: p.more };
+  }
+  if (kind === "artists") {
+    const p = page(v.artists.filter((a) => hit(a.name)));
+    return { artists: p.items, more: p.more };
+  }
+  return {};
+}
+
+const libraryPage = 500;
+
+export async function library({ kind, offset = 0 }) {
+  const v = await ready();
+  const page = (all) => ({ items: all.slice(offset, offset + libraryPage), more: offset + libraryPage < all.length });
+  if (kind === "tracks") {
+    const p = page(v.tracks);
+    return { tracks: p.items.map((x) => trackOf(x, v)), more: p.more };
+  }
+  if (kind === "albums") {
+    const p = page(albumsOf(v.tracks, v));
+    return { albums: p.items, more: p.more };
+  }
+  if (kind === "artists") {
+    const p = page(v.artists);
+    return { artists: p.items, more: p.more };
+  }
+  return {};
+}
+
+export async function album({ id }) {
+  const v = await ready();
+  const ts = v.byAlbum.get(id);
+  if (!ts) throw new Error(t("Album not found"));
+  return { album: albumOf(ts[0], v), tracks: ts.map((x) => trackOf(x, v)) };
+}
+
+export async function artist({ id }) {
+  const v = await ready();
+  const ts = v.byArtist.get(id);
+  if (!ts) throw new Error(t("Artist not found"));
+  const name = v.artists.find((a) => a.id === id)?.name || "";
+  const albums = albumsOf(ts, v).sort((a, b) => (b.released || "").localeCompare(a.released || ""));
+  return { artist: { id, name, imageUrl: albums[0]?.imageUrl || "" }, tracks: ts.map((x) => trackOf(x, v)), albums, related: [] };
+}
+
+// ── Listening ──
+
+export async function stream({ id }) {
+  const c = config();
+  const s = await locate(c, id);
+  const ext = extOf(id);
+  const e = load(c).files[id];
+  return { ...s, type: audioTypes[ext] || ext, quality: "lossless", size: e?.s || 0 };
+}
+
+const timed = /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/;
+
+export async function lyrics({ id }) {
+  const c = config();
+  const e = load(c).files[id];
+  const base = id.replace(/\.[^./]+$/, "");
+  const text = async (p) => {
+    try {
+      return decodeText(await readFile(c, p, 2 << 20));
+    } catch {
+      return "";
+    }
+  };
+  if (!e || e.l) {
+    const lrc = await text(`${base}.lrc`);
+    if (lrc) return { lrc, translation: e?.tr ? await text(`${base}.trans.lrc`) : "" };
+  }
+  // Lyrics inside the tags; plain text without times doesn't count.
+  try {
+    const tags = await readTags(new Reader(c, id, e?.s || 0), extOf(id), { lyrics: true });
+    if (tags.lyrics && timed.test(tags.lyrics)) return { lrc: tags.lyrics };
+  } catch {}
+  return {};
+}
+
+
+// For test/*.mjs only (the app calls just the ops above): the running scan.
+export const _scanning = () => (scan ? scan.promise : null);

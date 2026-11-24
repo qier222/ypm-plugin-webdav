@@ -1,0 +1,146 @@
+// Writes locales/*.json. Keys: the English strings in the code and the Chinese
+// ones in plugin.json. Run: node tools/locales.mjs
+import { readFileSync, writeFileSync } from "node:fs";
+
+const K = {
+  desc: "播放 WebDAV 服务器上的音乐（NAS、Nextcloud、OpenList 等）",
+  server: "WebDAV 地址",
+  serverHelp: "可以直接写到音乐所在的文件夹，例如 http://192.168.1.2:5005/music。OpenList / AList 填 http://服务器:5244/dav",
+  user: "用户名",
+  pass: "密码",
+};
+const E = [
+  "Album not found", "Albums", "Artist not found", "Artists", "Can't reach the server",
+  "Fill in the WebDAV address in the plugin's settings", "Folder not found", "Folders", "Last scanned {0}",
+  "Looking through folders… {0} songs so far", "New songs show up when you open this page again.",
+  "No music found in this folder yet", "Reading tags: {0} / {1}", "Recently added", "Scan again", "Songs",
+  "That address doesn't answer as a WebDAV server. For OpenList or AList, add /dav after the address",
+  "The WebDAV address isn't a valid address", "The file is no longer on the server", "The last scan failed",
+  "The server sends these files to another site, so their tags can't be read. In OpenList, set the storage's WebDAV policy to \"Native proxy\", then press Test Connection again.",
+  "This account isn't allowed to read that folder over WebDAV", "Wrong user name or password",
+  "{0} songs are named after their files", "{0} songs",
+];
+
+const L = {
+  "zh-CN": [
+    null, null, null, null, null,
+    ["专辑不存在", "专辑", "艺人不存在", "艺人", "连不上服务器", "请在插件设置里填写 WebDAV 地址", "找不到文件夹", "文件夹", "上次扫描：{0}",
+     "正在查找文件夹… 已找到 {0} 首", "重新打开这个页面就能看到新找到的歌。", "这个文件夹里还没有找到音乐", "正在读取标签：{0} / {1}", "最近添加", "重新扫描", "歌曲",
+     "这个地址不是 WebDAV 服务器。OpenList / AList 请在地址后面加上 /dav", "WebDAV 地址格式不对", "服务器上已经没有这个文件了", "上次扫描失败",
+     "服务器把这些文件跳转到了别的网站，读不到标签。在 OpenList 里把对应存储的「WebDAV 策略」改成「本地代理」（Native proxy），再点一次「测试连接」。",
+     "这个账号没有通过 WebDAV 读取这个文件夹的权限", "用户名或密码不对", "{0} 首歌只能按文件名显示", "{0} 首"],
+  ],
+  "zh-TW": [
+    "播放 WebDAV 伺服器上的音樂（NAS、Nextcloud、OpenList 等）", "WebDAV 位址",
+    "可以直接寫到音樂所在的資料夾，例如 http://192.168.1.2:5005/music。OpenList / AList 請填 http://伺服器:5244/dav", "使用者名稱", "密碼",
+    ["找不到專輯", "專輯", "找不到藝人", "藝人", "連不上伺服器", "請在外掛設定裡填寫 WebDAV 位址", "找不到資料夾", "資料夾", "上次掃描：{0}",
+     "正在搜尋資料夾… 已找到 {0} 首", "重新打開這個頁面就能看到新找到的歌。", "這個資料夾裡還沒有找到音樂", "正在讀取標籤：{0} / {1}", "最近加入", "重新掃描", "歌曲",
+     "這個位址不是 WebDAV 伺服器。OpenList / AList 請在位址後面加上 /dav", "WebDAV 位址格式不對", "伺服器上已經沒有這個檔案了", "上次掃描失敗",
+     "伺服器把這些檔案轉址到別的網站，讀不到標籤。在 OpenList 裡把對應儲存的「WebDAV 策略」改成「本地代理」（Native proxy），再按一次「測試連線」。",
+     "這個帳號沒有透過 WebDAV 讀取這個資料夾的權限", "使用者名稱或密碼不對", "{0} 首歌只能依檔名顯示", "{0} 首"],
+  ],
+  en: [
+    "Play music from a WebDAV server (NAS, Nextcloud, OpenList and more)", "WebDAV address",
+    "You can point it straight at your music folder, e.g. http://192.168.1.2:5005/music. For OpenList / AList use http://server:5244/dav", "Username", "Password",
+    null,
+  ],
+  ja: [
+    "WebDAV サーバー（NAS、Nextcloud、OpenList など）の音楽を再生", "WebDAV アドレス",
+    "音楽フォルダーまで直接指定できます。例：http://192.168.1.2:5005/music。OpenList / AList は http://サーバー:5244/dav", "ユーザー名", "パスワード",
+    ["アルバムが見つかりません", "アルバム", "アーティストが見つかりません", "アーティスト", "サーバーに接続できません", "プラグインの設定で WebDAV アドレスを入力してください", "フォルダーが見つかりません", "フォルダー", "最終スキャン：{0}",
+     "フォルダーを検索中… {0} 曲見つかりました", "このページを開き直すと新しく見つかった曲が表示されます。", "このフォルダーにはまだ音楽が見つかっていません", "タグを読み込み中：{0} / {1}", "最近追加した項目", "再スキャン", "曲",
+     "このアドレスは WebDAV サーバーではありません。OpenList / AList の場合はアドレスの後に /dav を付けてください", "WebDAV アドレスの形式が正しくありません", "このファイルはサーバー上にありません", "前回のスキャンに失敗しました",
+     "サーバーがこれらのファイルを別のサイトへリダイレクトするため、タグを読み込めません。OpenList でストレージの「WebDAV ポリシー」を「Native proxy」に変更してから、もう一度「接続テスト」を押してください。",
+     "このアカウントには WebDAV でこのフォルダーを読む権限がありません", "ユーザー名またはパスワードが違います", "{0} 曲はファイル名で表示されています", "{0} 曲"],
+  ],
+  ko: [
+    "WebDAV 서버(NAS, Nextcloud, OpenList 등)의 음악 재생", "WebDAV 주소",
+    "음악 폴더까지 바로 지정할 수 있습니다. 예: http://192.168.1.2:5005/music. OpenList / AList는 http://서버:5244/dav", "사용자 이름", "비밀번호",
+    ["앨범을 찾을 수 없습니다", "앨범", "아티스트를 찾을 수 없습니다", "아티스트", "서버에 연결할 수 없습니다", "플러그인 설정에서 WebDAV 주소를 입력하세요", "폴더를 찾을 수 없습니다", "폴더", "마지막 스캔: {0}",
+     "폴더 찾는 중… 지금까지 {0}곡", "이 페이지를 다시 열면 새로 찾은 곡이 표시됩니다.", "이 폴더에서 아직 음악을 찾지 못했습니다", "태그 읽는 중: {0} / {1}", "최근 추가됨", "다시 스캔", "노래",
+     "이 주소는 WebDAV 서버가 아닙니다. OpenList / AList는 주소 뒤에 /dav를 붙이세요", "WebDAV 주소 형식이 올바르지 않습니다", "서버에 더 이상 이 파일이 없습니다", "마지막 스캔에 실패했습니다",
+     "서버가 이 파일들을 다른 사이트로 리디렉션해서 태그를 읽을 수 없습니다. OpenList에서 해당 스토리지의 WebDAV 정책을 \"Native proxy\"로 바꾼 뒤 \"연결 테스트\"를 다시 누르세요.",
+     "이 계정에는 WebDAV로 이 폴더를 읽을 권한이 없습니다", "사용자 이름 또는 비밀번호가 틀렸습니다", "{0}곡은 파일 이름으로 표시됩니다", "{0}곡"],
+  ],
+  de: [
+    "Musik von einem WebDAV-Server abspielen (NAS, Nextcloud, OpenList u. a.)", "WebDAV-Adresse",
+    "Kann direkt auf den Musikordner zeigen, z. B. http://192.168.1.2:5005/music. Für OpenList / AList: http://server:5244/dav", "Benutzername", "Passwort",
+    ["Album nicht gefunden", "Alben", "Künstler nicht gefunden", "Künstler", "Server nicht erreichbar", "Trage die WebDAV-Adresse in den Plugin-Einstellungen ein", "Ordner nicht gefunden", "Ordner", "Zuletzt durchsucht: {0}",
+     "Ordner werden durchsucht … bisher {0} Titel", "Neu gefundene Titel erscheinen, wenn du diese Seite erneut öffnest.", "In diesem Ordner wurde noch keine Musik gefunden", "Tags werden gelesen: {0} / {1}", "Zuletzt hinzugefügt", "Erneut durchsuchen", "Titel",
+     "Diese Adresse ist kein WebDAV-Server. Für OpenList oder AList hänge /dav an die Adresse an", "Die WebDAV-Adresse ist ungültig", "Die Datei ist nicht mehr auf dem Server", "Der letzte Scan ist fehlgeschlagen",
+     "Der Server leitet diese Dateien auf eine andere Website um, daher können ihre Tags nicht gelesen werden. Stelle in OpenList die WebDAV-Richtlinie des Speichers auf „Native proxy“ und klicke erneut auf „Verbindung testen“.",
+     "Dieses Konto darf diesen Ordner nicht über WebDAV lesen", "Falscher Benutzername oder falsches Passwort", "{0} Titel werden nach ihrem Dateinamen benannt", "{0} Titel"],
+  ],
+  es: [
+    "Reproduce música de un servidor WebDAV (NAS, Nextcloud, OpenList y más)", "Dirección WebDAV",
+    "Puede apuntar directamente a tu carpeta de música, p. ej. http://192.168.1.2:5005/music. Para OpenList / AList usa http://servidor:5244/dav", "Usuario", "Contraseña",
+    ["Álbum no encontrado", "Álbumes", "Artista no encontrado", "Artistas", "No se puede conectar con el servidor", "Escribe la dirección WebDAV en los ajustes del plugin", "Carpeta no encontrada", "Carpetas", "Último escaneo: {0}",
+     "Buscando en las carpetas… {0} canciones hasta ahora", "Las canciones nuevas aparecen al volver a abrir esta página.", "Aún no se ha encontrado música en esta carpeta", "Leyendo etiquetas: {0} / {1}", "Añadidas recientemente", "Volver a escanear", "Canciones",
+     "Esta dirección no es un servidor WebDAV. Para OpenList o AList, añade /dav al final de la dirección", "La dirección WebDAV no es válida", "El archivo ya no está en el servidor", "El último escaneo falló",
+     "El servidor redirige estos archivos a otro sitio, así que no se pueden leer sus etiquetas. En OpenList, cambia la política WebDAV del almacenamiento a \"Native proxy\" y vuelve a pulsar \"Probar conexión\".",
+     "Esta cuenta no tiene permiso para leer esta carpeta por WebDAV", "Usuario o contraseña incorrectos", "{0} canciones se muestran con su nombre de archivo", "{0} canciones"],
+  ],
+  fr: [
+    "Écouter la musique d'un serveur WebDAV (NAS, Nextcloud, OpenList…)", "Adresse WebDAV",
+    "Peut pointer directement vers votre dossier de musique, par ex. http://192.168.1.2:5005/music. Pour OpenList / AList : http://serveur:5244/dav", "Nom d'utilisateur", "Mot de passe",
+    ["Album introuvable", "Albums", "Artiste introuvable", "Artistes", "Impossible de joindre le serveur", "Indiquez l'adresse WebDAV dans les réglages du plugin", "Dossier introuvable", "Dossiers", "Dernière analyse : {0}",
+     "Parcours des dossiers… {0} titres pour l'instant", "Les nouveaux titres apparaissent quand vous rouvrez cette page.", "Aucune musique trouvée dans ce dossier pour l'instant", "Lecture des tags : {0} / {1}", "Ajoutés récemment", "Analyser à nouveau", "Titres",
+     "Cette adresse n'est pas un serveur WebDAV. Pour OpenList ou AList, ajoutez /dav à la fin de l'adresse", "L'adresse WebDAV n'est pas valide", "Le fichier n'est plus sur le serveur", "La dernière analyse a échoué",
+     "Le serveur redirige ces fichiers vers un autre site, leurs tags ne peuvent donc pas être lus. Dans OpenList, réglez la politique WebDAV du stockage sur « Native proxy » puis cliquez à nouveau sur « Tester la connexion ».",
+     "Ce compte n'a pas le droit de lire ce dossier via WebDAV", "Nom d'utilisateur ou mot de passe incorrect", "{0} titres sont nommés d'après leur fichier", "{0} titres"],
+  ],
+  ru: [
+    "Музыка с WebDAV-сервера (NAS, Nextcloud, OpenList и др.)", "Адрес WebDAV",
+    "Можно указать сразу папку с музыкой, например http://192.168.1.2:5005/music. Для OpenList / AList: http://сервер:5244/dav", "Имя пользователя", "Пароль",
+    ["Альбом не найден", "Альбомы", "Исполнитель не найден", "Исполнители", "Не удаётся подключиться к серверу", "Укажите адрес WebDAV в настройках плагина", "Папка не найдена", "Папки", "Последнее сканирование: {0}",
+     "Просмотр папок… найдено {0} треков", "Новые треки появятся, когда вы снова откроете эту страницу.", "В этой папке пока не найдено музыки", "Чтение тегов: {0} / {1}", "Недавно добавленные", "Сканировать заново", "Треки",
+     "По этому адресу нет WebDAV-сервера. Для OpenList или AList добавьте /dav в конец адреса", "Неверный адрес WebDAV", "Этого файла больше нет на сервере", "Последнее сканирование не удалось",
+     "Сервер перенаправляет эти файлы на другой сайт, поэтому их теги не прочитать. В OpenList установите для хранилища политику WebDAV «Native proxy» и снова нажмите «Проверить подключение».",
+     "У этой учётной записи нет права читать эту папку по WebDAV", "Неверное имя пользователя или пароль", "{0} треков названы по имени файла", "Треков: {0}"],
+  ],
+};
+
+// Strings added later, by language.
+const X = {
+  "Scanning the library again in the background.": {
+    "zh-CN": "已在后台重新扫描曲库。", "zh-TW": "已在背景重新掃描曲庫。", ja: "バックグラウンドでライブラリを再スキャンしています。",
+    ko: "백그라운드에서 라이브러리를 다시 스캔하고 있습니다.", de: "Die Bibliothek wird im Hintergrund erneut durchsucht.",
+    es: "Volviendo a escanear la biblioteca en segundo plano.", fr: "Nouvelle analyse de la bibliothèque en arrière-plan.",
+    ru: "Библиотека заново сканируется в фоне.",
+  },
+  "Too many failed sign-ins: the server is refusing this computer for a while. Check the user name and password, then try again in 5 minutes": {
+    "zh-CN": "登录失败次数太多，服务器暂时拒绝了这台电脑。请检查用户名和密码，5 分钟后再试", "zh-TW": "登入失敗次數太多，伺服器暫時拒絕了這台電腦。請檢查使用者名稱和密碼，5 分鐘後再試",
+    ja: "サインインの失敗が多すぎるため、サーバーがこのコンピューターを一時的に拒否しています。ユーザー名とパスワードを確認して、5 分後にもう一度お試しください",
+    ko: "로그인 실패가 너무 많아 서버가 잠시 이 컴퓨터를 거부하고 있습니다. 사용자 이름과 비밀번호를 확인하고 5분 뒤에 다시 시도하세요",
+    de: "Zu viele fehlgeschlagene Anmeldungen: Der Server weist diesen Computer vorübergehend ab. Prüfe Benutzername und Passwort und versuche es in 5 Minuten erneut",
+    es: "Demasiados inicios de sesión fallidos: el servidor rechaza este equipo durante un rato. Revisa el usuario y la contraseña y vuelve a intentarlo en 5 minutos",
+    fr: "Trop d'échecs de connexion : le serveur refuse cet ordinateur pendant un moment. Vérifiez le nom d'utilisateur et le mot de passe, puis réessayez dans 5 minutes",
+    ru: "Слишком много неудачных входов: сервер временно отклоняет этот компьютер. Проверьте имя пользователя и пароль и повторите через 5 минут",
+  },
+  "Connected. This folder has {0} folders and {1} songs": {
+    "zh-CN": "连接成功，这个文件夹里有 {0} 个文件夹、{1} 首歌", "zh-TW": "連線成功，這個資料夾裡有 {0} 個資料夾、{1} 首歌",
+    ja: "接続できました。このフォルダーには {0} 個のフォルダーと {1} 曲があります", ko: "연결되었습니다. 이 폴더에는 폴더 {0}개와 노래 {1}곡이 있습니다",
+    de: "Verbunden. Dieser Ordner enthält {0} Ordner und {1} Titel", es: "Conectado. Esta carpeta tiene {0} carpetas y {1} canciones",
+    fr: "Connecté. Ce dossier contient {0} dossiers et {1} titres", ru: "Подключено. В этой папке папок: {0}, треков: {1}",
+  },
+  "The WebDAV address points to a folder that doesn't exist": {
+    "zh-CN": "WebDAV 地址指向的文件夹不存在", "zh-TW": "WebDAV 位址指向的資料夾不存在",
+    ja: "WebDAV アドレスのフォルダーが存在しません", ko: "WebDAV 주소의 폴더가 없습니다",
+    de: "Der Ordner der WebDAV-Adresse existiert nicht", es: "La carpeta de la dirección WebDAV no existe",
+    fr: "Le dossier de l'adresse WebDAV n'existe pas", ru: "Папки по адресу WebDAV не существует",
+  },
+};
+
+// Strings no code uses any more (the old home and Discover pages) aren't shipped.
+const src = ["index.js", "dav.js", "tags.js", "util.js", "plugin.json"].map((f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8")).join("\n");
+const used = (k) => src.includes(JSON.stringify(k).slice(1, -1));
+
+for (const [lang, v] of Object.entries(L)) {
+  const out = {};
+  const keys = Object.values(K);
+  for (let i = 0; i < 5; i++) if (v[i]) out[keys[i]] = v[i];
+  if (v[5]) E.forEach((k, i) => used(k) && (out[k] = v[5][i]));
+  if (v[5] && v[5].length !== E.length) throw new Error(`${lang}: ${v[5].length} != ${E.length}`);
+  for (const [k, by] of Object.entries(X)) if (by[lang] && used(k)) out[k] = by[lang];
+  writeFileSync(`locales/${lang}.json`, JSON.stringify(out, null, 2) + "\n");
+}

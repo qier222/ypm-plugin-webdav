@@ -1,0 +1,24 @@
+{
+  "id": "yesplaymusic.webdav",
+  "name": "WebDAV",
+  "version": "0.1.0",
+  "author": "YesPlayMusic",
+  "repository": "https://github.com/qier222/ypm-plugin-webdav",
+  "description": "播放 WebDAV 服务器上的音乐（NAS、Nextcloud、OpenList 等）",
+  "minAppVersion": "3.1.0",
+  "main": "index.js",
+  "icon": "icon.png",
+  "playback": "stream",
+  "permissions": {
+    "network": ["{setting:server}"]
+  },
+  "settings": [
+    {
+      "key": "server",
+      "label": "WebDAV 地址",
+      "help": "可以直接写到音乐所在的文件夹，例如 http://192.168.1.2:5005/music。OpenList / AList 填 http://服务器:5244/dav"
+    },
+    { "key": "username", "label": "用户名" },
+    { "key": "password", "label": "密码", "type": "password" }
+  ]
+}

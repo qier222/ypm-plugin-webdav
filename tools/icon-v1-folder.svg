@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#3A6EA5"/>
+  <!-- folder -->
+  <path d="M52 82 a10 10 0 0 1 10 -10 h40 l14 16 h78 a10 10 0 0 1 10 10 v80 a10 10 0 0 1 -10 10 h-132 a10 10 0 0 1 -10 -10 z" fill="none" stroke="#fff" stroke-width="12" stroke-linejoin="round"/>
+  <!-- note -->
+  <path d="M136 112 v40" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+  <path d="M136 112 l20 6" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="124" cy="154" r="13" fill="#fff"/>
+</svg>

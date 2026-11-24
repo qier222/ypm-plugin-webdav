@@ -1,0 +1,20 @@
+// Runs the plugin against a server: node test/try.mjs <server> <user> <pass>
+import { makeHost } from "./host.mjs";
+const [server, username = "", password = ""] = process.argv.slice(2);
+const dir = makeHost({ server, username, password });
+const p = await import("../index.js");
+console.log("account", await p.account());
+await p._scanning();
+const lib = await p.library({ kind: "tracks" });
+for (const t of lib.tracks) console.log(JSON.stringify({ id: t.id, name: t.name, ar: t.artists.map((a) => a.name), al: t.album.name, aa: t.album.artists?.map((a) => a.name), ms: t.duration, img: t.album.imageUrl ? t.album.imageUrl.slice(-40) : "" }));
+console.log("albums", (await p.library({ kind: "albums" })).albums.map((a) => `${a.name} / ${a.artists.map((x) => x.name)} / ${a.trackCount} / ${a.imageUrl ? "img" : "-"}`));
+console.log("artists", (await p.library({ kind: "artists" })).artists.map((a) => a.name));
+console.log("search 晴", (await p.search({ query: "晴" })).tracks.map((t) => t.name));
+const qt = lib.tracks.find((t) => t.name === "晴天");
+console.log("lyrics 晴天", await p.lyrics({ id: qt.id }));
+const ft = lib.tracks.find((t) => t.name === "Disc One Song");
+console.log("lyrics flac", await p.lyrics({ id: ft.id }));
+console.log("stream", await p.stream({ id: qt.id }));
+const al = await p.album({ id: ft.album.id });
+console.log("album Double", al.album.name, al.tracks.map((t) => t.name));
+console.log("data", dir);
