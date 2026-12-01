@@ -1,0 +1,10 @@
+{
+  "name": "ypm-plugin-webdav",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check index.js",
+    "test": "node --test"
+  }
+}

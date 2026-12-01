@@ -43,7 +43,7 @@ node test/rescan.mjs "http://127.0.0.1:5244/dav/Music" user password   # a scan,
 node test/errors.mjs "http://127.0.0.1:5244/dav/Music" user password   # messages for common setup mistakes
 ```
 
-`gbk.js` comes from `node tools/gen-gbk.mjs > gbk.js`, `locales/` from `node tools/locales.mjs`, and the icon's source is `tools/icon.svg`.
+`gbk.js` comes from `node tools/gen-gbk.mjs > gbk.js`, `locales/` from `node tools/locales.mjs`, and the icon's source is `tools/icon.swift`.
 
 ## License
 

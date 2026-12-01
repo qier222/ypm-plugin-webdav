@@ -43,7 +43,7 @@ node test/rescan.mjs "http://127.0.0.1:5244/dav/音乐" 用户名 密码    # �
 node test/errors.mjs "http://127.0.0.1:5244/dav/音乐" 用户名 密码    # 常见设置错误的提示
 ```
 
-`gbk.js` 由 `node tools/gen-gbk.mjs > gbk.js` 生成，`locales/` 由 `node tools/locales.mjs` 生成，图标源文件是 `tools/icon.svg`。
+`gbk.js` 由 `node tools/gen-gbk.mjs > gbk.js` 生成，`locales/` 由 `node tools/locales.mjs` 生成，图标源文件是 `tools/icon.swift`。
 
 ## 协议
 
